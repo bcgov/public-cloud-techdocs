@@ -98,6 +98,7 @@ Adding the same managed group names alone does not ensure equivalent protection.
 
 The central web ACL does not provide an additional layer on top of your web ACL.
 Your resource uses the single web ACL you associate with it.
+Your team also configures logging for this web ACL. See [logging and access to logs](#logging-and-access-to-logs).
 
 ## Option 2: Add rules to the centrally managed web ACL
 
@@ -220,6 +221,48 @@ To manage a custom rule group, use
 with the existing web ACL ARN.
 This adds a rule group reference within the ACL; it does not change the protected resource's web ACL association.
 
+## Logging and access to logs
+
+Your logging options depend on who manages the web ACL.
+
+| Web ACL option | Logging destination | How your team accesses logs |
+| --- | --- | --- |
+| Centrally managed web ACL (option 2) | Amazon Data Firehose sends logs to the central logging system in the Log Archive account. | Request replication to your S3 bucket, then query the logs with Amazon Athena. |
+| Team-managed web ACL (option 1) | Your team configures the destination, such as Amazon CloudWatch Logs. | View and query logs in your configured destination. |
+
+### Centrally managed web ACLs
+
+Firewall Manager supports centralized logging through Amazon Data Firehose or Amazon S3.
+Its central logging configuration does not set up individual CloudWatch Logs destinations in each workload account.
+See [logging for a Firewall Manager WAF policy](https://docs.aws.amazon.com/waf/latest/developerguide/waf-policies-logging-config.html).
+
+AWS LZA uses **Amazon Data Firehose** to send centrally managed WAF logs to the **Log Archive account**.
+The Public Cloud team manages this logging configuration.
+This path also applies when you add application rules to a centrally managed web ACL through Terraform.
+
+To access these logs:
+
+1. Submit a request to the [Public Cloud Service Desk](https://citz-do.atlassian.net/servicedesk/customer/portal/3).
+2. Include your Project Set licence plate and destination S3 bucket details.
+3. Ask the Public Cloud team to configure replication of your workload's WAF logs to that bucket.
+4. After replication starts, use Amazon Athena to query the logs in your bucket.
+
+Create an Athena table for the replicated WAF logs. Set its S3 location to the destination bucket and log prefix.
+Use the queries to review request times, matched rules and WAF actions when you investigate application traffic.
+
+### Team-managed web ACLs
+
+If your team manages its own web ACL, you can configure AWS WAF to send logs to **Amazon CloudWatch Logs**.
+Your team controls the logging configuration and access to those logs in its account.
+Including the baseline rule groups in your web ACL does not enrol it in the central logging path.
+
+Use a log group in the same account and Region as your web ACL.
+Its name must start with `aws-waf-logs-`.Follow the [AWS WAF CloudWatch Logs setup guide](https://docs.aws.amazon.com/waf/latest/developerguide/logging-cw-logs.html) for log delivery permissions and configuration.
+
+!!! note "Metrics and sampled requests"
+    CloudWatch metrics and sampled requests are separate from full WAF traffic logs.
+    The Terraform example's `visibility_config` enables metrics and sampling; it does not configure CloudWatch Logs.
+
 ## Verify your WAF configuration
 
 After deployment or a rule change:
@@ -228,6 +271,7 @@ After deployment or a rule change:
 2. Confirm that all five baseline managed rule groups remain present with the required settings.
 3. Check that application rules follow the baseline and stay between any central first and last groups.
 4. Test normal application requests and review matches through AWS WAF metrics, sampled requests or configured logs.
+5. Confirm how your team accesses logs using the [logging guidance](#logging-and-access-to-logs).
 
 Test new application rules with the `Count` action before you enable blocking where appropriate.
 Keep the central baseline settings in place while you test your additions.

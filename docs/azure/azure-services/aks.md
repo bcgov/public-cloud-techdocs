@@ -33,7 +33,7 @@ When you deploy AKS clusters, keep service and pod CIDR ranges unique. Do not ov
 !!! warning "AKS pod CIDR control"
     The Azure portal AKS deployment experience does not currently support providing a custom pod CIDR range. To use the reserved CIDR ranges, you must deploy AKS using the command line or Infrastructure-as-Code (IaC).
 
-    The following is an example Azure CLI command to create an AKS cluster with the reserved CIDR ranges. Adjust parameters like cluster name, resource group, and VNet subnet ID as needed.
+    The following is an example Azure CLI command to create an **AKS Standard** cluster with the reserved CIDR ranges. It shows the networking settings only. Adjust parameters such as cluster name, resource group, and VNet subnet ID as needed. Inline comments use the `` `# ...` `` form so that you can copy and run the command as is.
 
     ```shell
     az aks create \
@@ -41,10 +41,12 @@ When you deploy AKS clusters, keep service and pod CIDR ranges unique. Do not ov
     --resource-group YOUR_RESOURCE_GROUP_NAME \
     --network-plugin azure \
     --network-plugin-mode overlay \
-    --vnet-subnet-id YOUR_SUBNET_RESOURCE_ID \
-    --pod-cidr 10.10.0.0/18 \
-    --service-cidr 10.10.64.0/22 \
-    --dns-service-ip 10.10.64.10
+    --network-dataplane cilium \
+    --network-policy cilium \
+    --vnet-subnet-id YOUR_SUBNET_RESOURCE_ID `# Nodes: default (system) node pool; later user node pools use it unless given their own subnet` \
+    --pod-cidr 10.10.0.0/18 `# Pods: overlay IP range for pods (not taken from the VNet)` \
+    --service-cidr 10.10.64.0/22 `# Services: Kubernetes service cluster IPs (not taken from the VNet)` \
+    --dns-service-ip 10.10.64.10 `# CoreDNS: cluster DNS service IP (must be inside the service CIDR)`
     ```
 
     > **Important:** See the [Security requirements](#security-requirements) section for additional required settings to include in your AKS deployment.
@@ -81,17 +83,35 @@ Use these AKS settings to improve cluster security. The following settings are *
 - **Disable local accounts**: Reduce unauthorized access risk and require Entra ID sign-in.
 - **Use Workload Identity and OIDC for pods**: Let workloads access Azure resources without stored secrets.
 - **Enable Key Vault and Azure Policy integration**: Secure secret handling and enforce policy controls.
+- **Enable Key Vault secret rotation**: Keep mounted secrets in step with Key Vault when secrets change. AKS doesn't turn on secret rotation by default.
 - **Enable Image Cleaner**: Remove unused images and reduce attack surface.
 - **Enable Advanced Container Networking Services (ACNS)**: Apply stronger network controls, including policies and micro-segmentation.
 - **Enable Cilium dataplane**: Improve policy enforcement and network visibility.
+- **Use Cilium network policy**: Enforce Kubernetes network policies with the Cilium engine.
+- **Use a private cluster**: Keep the API server off the public internet. For more information, see [Create a private AKS cluster](https://learn.microsoft.com/en-us/azure/aks/private-clusters).
 
-!!! example "Example Azure CLI command"
-    The following command creates an AKS cluster with the required security and networking settings. Start with the AKS networking example earlier in this page, then add the following security-focused configurations. Adjust parameters like cluster name, resource group, VNet subnet ID, and identity as needed.
+The examples also show three optional settings. They aren't required in Landing Zones.
+
+- **Secret rotation poll interval** (`--rotation-poll-interval`): The Key Vault secrets provider checks Key Vault for changes every two minutes by default. Set a different interval, such as `5m`, to check more or less often. For more information, see [Azure Key Vault provider configuration options](https://learn.microsoft.com/en-us/azure/aks/csi-secrets-store-configuration-options).
+- **ACNS advanced network policies** (`--acns-advanced-networkpolicies`): When you enable ACNS on a Cilium cluster, AKS turns on fully qualified domain name (FQDN) filtering by default. Set the value to `L7` to also allow Layer 7 (L7) policies for HTTP, gRPC, and Kafka traffic, or to `None` to turn off both. L7 traffic passes through a proxy, which can add latency at high request rates. For more information, see [Advanced Container Networking Services overview](https://learn.microsoft.com/en-us/azure/aks/advanced-container-networking-services-overview), [FQDN filtering concepts](https://learn.microsoft.com/en-us/azure/aks/container-network-security-fqdn-filtering-concepts), [L7 policy concepts](https://learn.microsoft.com/en-us/azure/aks/container-network-security-l7-policy-concepts), and [Set up L7 policies](https://learn.microsoft.com/en-us/azure/aks/how-to-apply-l7-policies).
+- **No SSH key** (`--no-ssh-key`): Creates the cluster without adding an SSH public key to the Linux nodes, so the command doesn't depend on a key on the machine that runs it. Without this flag, the Azure CLI uses your local `~/.ssh/id_rsa.pub` key, or you must pass `--ssh-key-value` or `--generate-ssh-keys`. This flag doesn't turn off the SSH service on the nodes. To turn off SSH, use `--ssh-access disabled` instead. For more information, see [Manage SSH access on AKS cluster nodes](https://learn.microsoft.com/en-us/azure/aks/manage-ssh-node-access).
+
+!!! example "Example Azure CLI command: AKS Standard"
+    The following command creates an **AKS Standard** cluster with the required security and networking settings, plus the optional settings described earlier. It combines the AKS networking example earlier in this page with the security-focused configurations. Adjust parameters such as cluster name, resource group, VNet subnet ID, CIDR ranges, and identity as needed.
 
     ```shell
     az aks create \
     --name YOUR_AKS_CLUSTER_NAME \
     --resource-group YOUR_RESOURCE_GROUP_NAME \
+    --enable-private-cluster \
+    --network-plugin azure \
+    --network-plugin-mode overlay \
+    --network-dataplane cilium \
+    --network-policy cilium \
+    --vnet-subnet-id YOUR_SUBNET_RESOURCE_ID `# Nodes: default (system) node pool; later user node pools use it unless given their own subnet` \
+    --pod-cidr 10.10.0.0/18 `# Pods: overlay IP range for pods (not taken from the VNet)` \
+    --service-cidr 10.10.64.0/22 `# Services: Kubernetes service cluster IPs (not taken from the VNet)` \
+    --dns-service-ip 10.10.64.10 `# CoreDNS: cluster DNS service IP (must be inside the service CIDR)` \
     --assign-identity YOUR_USER_ASSIGNED_MANAGED_ID_RESOURCE_ID \
     --enable-aad \
     --aad-tenant-id TENANT_ID \
@@ -100,8 +120,57 @@ Use these AKS settings to improve cluster security. The following settings are *
     --enable-oidc-issuer \
     --enable-workload-identity \
     --enable-addons azure-keyvault-secrets-provider,azure-policy \
+    --enable-secret-rotation \
+    --rotation-poll-interval 2m `# Optional: 2m is the default; change it to check Key Vault more or less often` \
     --enable-acns \
-    --enable-image-cleaner
+    --acns-advanced-networkpolicies L7 `# Optional: FQDN is the default; L7 adds Layer 7 policies (values: None, FQDN, L7)` \
+    --enable-image-cleaner \
+    --no-ssh-key `# Optional: don't add an SSH key to the nodes (this doesn't turn off SSH)`
+    ```
+
+!!! example "Example Azure CLI command: AKS Automatic"
+    The following command creates an **AKS Automatic** cluster (`--sku automatic`) with the same required and optional settings. Use this example instead of the AKS Standard example if you deploy AKS Automatic.
+
+    AKS Automatic in a custom VNet differs from AKS Standard in the following ways:
+
+    - **Separate subnets**: Instead of `--vnet-subnet-id`, provide three subnets: an API server subnet (`--apiserver-subnet-id`), a user node subnet (`--node-subnet-id`), and a system node subnet (`--system-node-subnet-id`).
+    - **System node subnet**: AKS Automatic manages the system node pool for you (provisioning, scaling, and upgrades), but the system nodes still need their own subnet in your VNet. Use a subnet of at least `/26` that isn't delegated to another service and is separate from the user node subnet.
+    - **API server subnet**: AKS delegates this subnet to `Microsoft.ContainerService/managedClusters`. You can't use it for other workloads. The minimum size is `/28`.
+    - **Identity permissions**: The cluster's managed identity needs the `Network Contributor` role on the API server subnet and on the VNet.
+    - **Azure CLI version**: Use Azure CLI version 2.86.0 or later.
+
+    Adjust parameters such as cluster name, resource group, subnet IDs, CIDR ranges, and identity as needed.
+
+    ```shell
+    az aks create \
+    --name YOUR_AKS_CLUSTER_NAME \
+    --resource-group YOUR_RESOURCE_GROUP_NAME \
+    --sku automatic \
+    --enable-private-cluster \
+    --network-plugin azure \
+    --network-plugin-mode overlay \
+    --network-dataplane cilium \
+    --network-policy cilium \
+    --apiserver-subnet-id YOUR_API_SERVER_SUBNET_RESOURCE_ID `# API server: delegated subnet for the API server (minimum /28)` \
+    --node-subnet-id YOUR_USER_NODE_SUBNET_RESOURCE_ID `# User nodes: subnet for the user node pools that run workloads` \
+    --system-node-subnet-id YOUR_SYSTEM_NODE_SUBNET_RESOURCE_ID `# System nodes: subnet for the AKS-managed system node pool (minimum /26, separate from the user node subnet)` \
+    --pod-cidr 10.10.0.0/18 `# Pods: overlay IP range for pods (not taken from the VNet)` \
+    --service-cidr 10.10.64.0/22 `# Services: Kubernetes service cluster IPs (not taken from the VNet)` \
+    --dns-service-ip 10.10.64.10 `# CoreDNS: cluster DNS service IP (must be inside the service CIDR)` \
+    --assign-identity YOUR_USER_ASSIGNED_MANAGED_ID_RESOURCE_ID \
+    --enable-aad \
+    --aad-tenant-id TENANT_ID \
+    --disable-local-accounts \
+    --enable-azure-rbac \
+    --enable-oidc-issuer \
+    --enable-workload-identity \
+    --enable-addons azure-keyvault-secrets-provider,azure-policy \
+    --enable-secret-rotation \
+    --rotation-poll-interval 2m `# Optional: 2m is the default; change it to check Key Vault more or less often` \
+    --enable-acns \
+    --acns-advanced-networkpolicies L7 `# Optional: FQDN is the default; L7 adds Layer 7 policies (values: None, FQDN, L7)` \
+    --enable-image-cleaner \
+    --no-ssh-key `# Optional: don't add an SSH key to the nodes (this doesn't turn off SSH)`
     ```
 
 ## Best practices and further reading
@@ -113,6 +182,7 @@ For more information and best practices, see:
 - [CNI Overview](https://learn.microsoft.com/en-us/azure/aks/concepts-network-cni-overview)
 - [Azure CNI Overlay](https://learn.microsoft.com/en-us/azure/aks/concepts-network-azure-cni-overlay)
 - [Azure CNI Pod Subnet](https://learn.microsoft.com/en-us/azure/aks/concepts-network-azure-cni-pod-subnet)
+- [Create an AKS Automatic cluster in a custom virtual network](https://learn.microsoft.com/en-us/azure/aks/automatic/quick-automatic-custom-network)
 
 !!! info "Recommended reading"
     If you plan to deploy AKS in a Landing Zone (especially for production use), [The AKS Book: The Real-World Guide to Azure Kubernetes Service](https://www.amazon.ca/dp/B0GNNVSG67) is a great resource. It shares production lessons and calls out important decisions that could later require a cluster rebuild!
